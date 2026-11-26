@@ -183,6 +183,9 @@ struct RuffleInstance {
     trace_observer: Rc<RefCell<JsValue>>,
     log_subscriber: Arc<Layered<WASMLayer, Registry>>,
     pressed_buttons: Vec<GamepadButton>,
+    /// Whether gamepad buttons are mapped to keys. Without a mapping the core ignores
+    /// gamepad button events, so the per-frame `navigator.getGamepads()` poll is skipped.
+    poll_gamepad: bool,
 }
 
 #[wasm_bindgen(raw_module = "./internal/player/inner")]
@@ -657,6 +660,7 @@ impl RuffleHandle {
         let _subscriber = tracing::subscriber::set_default(log_subscriber.clone());
         let window = web_sys::window().ok_or("Expected window")?;
 
+        let poll_gamepad = !config.gamepad_button_mapping.is_empty();
         let player = config
             .create_player(js_player.clone(), log_subscriber.clone())
             .await?;
@@ -702,6 +706,7 @@ impl RuffleHandle {
             trace_observer: player.trace_observer,
             log_subscriber,
             pressed_buttons: vec![],
+            poll_gamepad,
         };
 
         // Prevent touch-scrolling on canvas.
@@ -1279,7 +1284,8 @@ impl RuffleHandle {
                 ));
             }
 
-            if let Ok(gamepads) = instance.window.navigator().get_gamepads()
+            if instance.poll_gamepad
+                && let Ok(gamepads) = instance.window.navigator().get_gamepads()
                 && let Some(gamepad) = gamepads.into_iter().next()
                 && let Ok(gamepad) = gamepad.dyn_into::<WebGamepad>()
             {
