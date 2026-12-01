@@ -12,7 +12,7 @@ use tracing_subscriber::Registry;
 use tracing_subscriber::layer::Layered;
 use tracing_wasm::WASMLayer;
 use wasm_bindgen::prelude::*;
-use web_sys::{AudioContext, AudioScheduledSourceNode};
+use web_sys::{AudioContext, AudioContextState, AudioScheduledSourceNode};
 
 pub struct WebAudioBackend {
     mixer: AudioMixer,
@@ -77,15 +77,34 @@ impl WebAudioBackend {
     }
 }
 
+/// dirplayer fork: an AudioContext call's promise, its rejection handled. The
+/// browser closes a context on an audio device error, and a player torn down
+/// closes its own; a resume/suspend/close on it then rejected unhandled
+/// ("InvalidStateError: AudioContext is closed") in the console.
+fn quiet(promise: Result<js_sys::Promise, JsValue>) {
+    thread_local! {
+        static IGNORE: Closure<dyn FnMut(JsValue)> = Closure::new(|_| {});
+    }
+    if let Ok(promise) = promise {
+        IGNORE.with(|ignore| {
+            let _ = promise.catch(ignore);
+        });
+    }
+}
+
 impl AudioBackend for WebAudioBackend {
     impl_audio_mixer_backend!(mixer);
 
     fn play(&mut self) {
-        let _ = self.context.resume();
+        if self.context.state() != AudioContextState::Closed {
+            quiet(self.context.resume());
+        }
     }
 
     fn pause(&mut self) {
-        let _ = self.context.suspend();
+        if self.context.state() != AudioContextState::Closed {
+            quiet(self.context.suspend());
+        }
     }
 
     fn position_resolution(&self) -> Option<Duration> {
@@ -97,7 +116,9 @@ impl AudioBackend for WebAudioBackend {
 
 impl Drop for WebAudioBackend {
     fn drop(&mut self) {
-        let _ = self.context.close();
+        if self.context.state() != AudioContextState::Closed {
+            quiet(self.context.close());
+        }
     }
 }
 

@@ -1888,8 +1888,9 @@ export class InnerPlayer {
         if (this.instance) {
             if (this.audioState() !== "running") {
                 const audioContext = this.instance.audio_context();
-                if (audioContext) {
-                    audioContext.resume();
+                if (audioContext && audioContext.state !== "closed") {
+                    // dirplayer fork: a context closed meanwhile rejects
+                    audioContext.resume().catch(() => {});
                 }
             }
             this.unmuteOverlay.style.display = "none";
