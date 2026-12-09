@@ -2708,7 +2708,10 @@ impl Player {
                                             }
                                             continue;
                                         }
-                                        avm_args.push(crate::external::Value::String(s).into_avm1(&mut activation));
+                                        // dirplayer: a Director Lingo call passes its strings as they are;
+                                        // ExternalInterface's "empty string becomes null" rule (SWF < 9,
+                                        // `into_avm1`) is a browser-bridge quirk, not Director's.
+                                        avm_args.push(crate::avm1::Value::String(crate::string::AvmString::new_utf8(activation.gc(), s)));
                                     }
                                     crate::external::Value::List(items) => {
                                         // Resolve __ruffle_path refs inside arrays
@@ -2806,7 +2809,10 @@ impl Player {
                                             }
                                             continue;
                                         }
-                                        avm_args.push(crate::external::Value::String(s).into_avm1(&mut activation));
+                                        // dirplayer: a Director Lingo call passes its strings as they are;
+                                        // ExternalInterface's "empty string becomes null" rule (SWF < 9,
+                                        // `into_avm1`) is a browser-bridge quirk, not Director's.
+                                        avm_args.push(crate::avm1::Value::String(crate::string::AvmString::new_utf8(activation.gc(), s)));
                                     }
                                     crate::external::Value::List(items) => {
                                         let resolved = Self::resolve_external_list_to_avm1(&mut activation, items);
