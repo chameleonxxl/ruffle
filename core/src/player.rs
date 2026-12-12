@@ -524,13 +524,21 @@ impl Player {
             return;
         }
 
-        self.frame_accumulator += dt;
+        // dirplayer fork: Director runs a `getURL("lingo: …")` before the
+        // Flash sprite's next frame. The host runs it a moment later, so the
+        // frames wait for it (time held does not count); timers and sound go on.
+        if !self.navigator.dirplayer_holds_frames() {
+            self.frame_accumulator += dt;
+        }
         let frame_duration = self.frame_duration();
 
         let max_frames_per_tick = self.max_frames_per_tick();
         let mut frame = 0;
 
-        while frame < max_frames_per_tick && self.frame_accumulator >= frame_duration {
+        while frame < max_frames_per_tick
+            && self.frame_accumulator >= frame_duration
+            && !self.navigator.dirplayer_holds_frames()
+        {
             let timer = Instant::now();
             self.run_frame();
             let elapsed = timer.elapsed().as_millis() as f64;
@@ -585,6 +593,11 @@ impl Player {
             StreamManager::tick(context, dt);
         });
         self.audio.tick();
+    }
+
+    /// dirplayer fork: see `NavigatorBackend::dirplayer_release_frames`.
+    pub fn dirplayer_release_frames(&self) {
+        self.navigator.dirplayer_release_frames();
     }
 
     pub fn time_til_next_timer(&self) -> Option<f64> {

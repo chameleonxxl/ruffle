@@ -110,6 +110,11 @@ export class RufflePlayerElement extends HTMLElement implements PlayerElement {
         return this.#inner.dirplayer_hitTest(localX, localY);
     }
 
+    /** dirplayer fork: forward `dirplayer_releaseFrames` to the inner player. */
+    dirplayer_releaseFrames(): void {
+        this.#inner.dirplayer_releaseFrames();
+    }
+
     ruffle<V extends keyof APIVersions = 1>(version?: V): APIVersions[V] {
         const v = version ?? 1;
         if (v === 1) {

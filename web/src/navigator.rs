@@ -66,7 +66,14 @@ pub struct WebNavigatorBackend {
     /// — without a registered handler on the JS side, the call returns false
     /// and we fall through to the normal openUrlMode path.
     js_player: Option<JavascriptPlayer>,
+    /// dirplayer fork: when the last `lingo:` URL handed to the host was sent
+    /// (`Date.now()`), while the host has not run it yet.
+    lingo_sent: std::cell::Cell<Option<f64>>,
 }
+
+/// dirplayer fork: the longest a movie waits for a `lingo:` command, in ms (a
+/// handler that loops until the movie moves on would never get to it).
+const LINGO_HOLD_LIMIT: f64 = 1000.0;
 
 #[expect(clippy::too_many_arguments)]
 impl WebNavigatorBackend {
@@ -126,6 +133,7 @@ impl WebNavigatorBackend {
             credential_allow_list,
             player: Weak::new(),
             js_player: None,
+            lingo_sent: Default::default(),
         }
     }
 
@@ -193,6 +201,16 @@ impl WebNavigatorBackend {
 }
 
 impl NavigatorBackend for WebNavigatorBackend {
+    fn dirplayer_holds_frames(&self) -> bool {
+        self.lingo_sent
+            .get()
+            .is_some_and(|sent| js_sys::Date::now() - sent < LINGO_HOLD_LIMIT)
+    }
+
+    fn dirplayer_release_frames(&self) {
+        self.lingo_sent.set(None);
+    }
+
     fn navigate_to_url(
         &self,
         url: &str,
@@ -223,6 +241,9 @@ impl NavigatorBackend for WebNavigatorBackend {
                 .dirplayer_call_open_url(url, target)
                 .unwrap_or(false)
         {
+            if url.starts_with("lingo:") && self.lingo_sent.get().is_none() {
+                self.lingo_sent.set(Some(js_sys::Date::now()));
+            }
             return;
         }
 

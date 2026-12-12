@@ -444,6 +444,17 @@ export class InnerPlayer {
     }
 
     /**
+     * dirplayer fork: the `lingo:` commands the movie sent have run. From such
+     * a `getURL` on the movie waits with its next frame, as in Director, until
+     * this is called (a second at most).
+     */
+    public dirplayer_releaseFrames(): void {
+        (this.instance as unknown as {
+            dirplayerReleaseFrames: () => void;
+        } | null)?.dirplayerReleaseFrames();
+    }
+
+    /**
      * dirplayer fork: invoked from WebNavigatorBackend::navigate_to_url
      * (via the wasm-bindgen `dirplayerCallOpenUrl` extern). Returns true
      * as soon as any registered handler claims the URL.

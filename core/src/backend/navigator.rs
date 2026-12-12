@@ -272,6 +272,15 @@ pub trait NavigatorBackend: Any {
         vars_method: Option<(NavigationMethod, IndexMap<String, String>)>,
     );
 
+    /// dirplayer fork: whether the movie waits with its next frame, because a
+    /// `getURL("lingo: …")` it sent has not been run yet (see `Player::tick`).
+    fn dirplayer_holds_frames(&self) -> bool {
+        false
+    }
+
+    /// dirplayer fork: the sent `lingo:` commands have run, frames go on.
+    fn dirplayer_release_frames(&self) {}
+
     /// Fetch data and return it some time in the future.
     fn fetch(&self, request: Request) -> OwnedFuture<Box<dyn SuccessResponse>, ErrorResponse>;
 

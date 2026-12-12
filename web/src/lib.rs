@@ -424,6 +424,13 @@ impl RuffleHandle {
             .unwrap_or(0)
     }
 
+    /// dirplayer fork: the `lingo:` commands this movie sent have run; its
+    /// frames go on (they wait from the `getURL` on, see `Player::tick`).
+    #[wasm_bindgen(js_name = "dirplayerReleaseFrames")]
+    pub fn dirplayer_release_frames(&self) {
+        let _ = self.with_core(|core| core.dirplayer_release_frames());
+    }
+
     pub fn pause(&self) {
         let _ = self.with_core_mut(|core| {
             core.set_is_playing(false);
