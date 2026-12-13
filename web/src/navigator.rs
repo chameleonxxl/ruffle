@@ -230,13 +230,14 @@ impl NavigatorBackend for WebNavigatorBackend {
         //   - `lingo: …`  → runs the body as a Lingo command (`do "…"`),
         //                   e.g. pengapop's titleScreen Play button does
         //                   `getURL("lingo:startGameTimed", "")`.
-        // Hand matching URLs to the JS-side handler before resolve_url
-        // touches them — neither scheme is a real URL and would parse as
-        // garbage (and fall through to the openUrlMode deny/confirm flow).
+        //   - anything else → the host movie's `on getURL me, text` handler,
+        //                   when it has one (`getURL("introDone")`).
+        // Hand the text to the JS-side handler before resolve_url touches it —
+        // none of these has to be a real URL; it would parse as garbage (and
+        // fall through to the openUrlMode deny/confirm flow).
         // If the JS side reports the call as handled, skip the rest of
         // navigate_to_url so no popup or denial warning fires.
-        if (url.starts_with("event:") || url.starts_with("lingo:"))
-            && let Some(js_player) = self.js_player.as_ref()
+        if let Some(js_player) = self.js_player.as_ref()
             && js_player
                 .dirplayer_call_open_url(url, target)
                 .unwrap_or(false)

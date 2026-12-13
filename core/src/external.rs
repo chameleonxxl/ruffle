@@ -232,13 +232,28 @@ impl Value {
     }
 
     pub fn into_avm1<'gc>(self, activation: &mut Avm1Activation<'_, 'gc>) -> Avm1Value<'gc> {
+        self.to_avm1_with(activation, true)
+    }
+
+    /// dirplayer fork: for values Director passes (variables, arguments, also
+    /// inside lists and objects): an empty text stays one. That ExternalInterface
+    /// makes "null" of it below SWF 9 belongs to the browser bridge.
+    pub fn into_avm1_plain<'gc>(self, activation: &mut Avm1Activation<'_, 'gc>) -> Avm1Value<'gc> {
+        self.to_avm1_with(activation, false)
+    }
+
+    fn to_avm1_with<'gc>(
+        self,
+        activation: &mut Avm1Activation<'_, 'gc>,
+        empty_is_null: bool,
+    ) -> Avm1Value<'gc> {
         match self {
             Value::Undefined => Avm1Value::Undefined,
             Value::Null => Avm1Value::Null,
             Value::Bool(value) => Avm1Value::Bool(value),
             Value::Number(value) => Avm1Value::Number(value),
             Value::String(value) => {
-                let value = if activation.swf_version() < 9 && value.trim().is_empty() {
+                let value = if empty_is_null && activation.swf_version() < 9 && value.trim().is_empty() {
                     Cow::Borrowed("null")
                 } else {
                     Cow::Owned(value)
@@ -253,7 +268,7 @@ impl Value {
                 );
                 for (key, value) in values {
                     let key = AvmString::new_utf8(activation.gc(), key);
-                    let _ = object.set(key, value.into_avm1(activation), activation);
+                    let _ = object.set(key, value.to_avm1_with(activation, empty_is_null), activation);
                 }
                 object.into()
             }
@@ -261,7 +276,7 @@ impl Value {
                 .with(
                     values
                         .iter()
-                        .map(|value| value.to_owned().into_avm1(activation)),
+                        .map(|value| value.to_owned().to_avm1_with(activation, empty_is_null)),
                 )
                 .into(),
         }

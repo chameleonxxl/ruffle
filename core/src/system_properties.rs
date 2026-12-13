@@ -284,8 +284,10 @@ impl SystemProperties {
             pixel_aspect_ratio: 1_f32,
             // source: https://tracker.adobe.com/#/view/FP-3949775
             dpi: 72_f32,
-            manufacturer: Manufacturer::Linux,
-            os: OperatingSystem::Linux,
+            // dirplayer fork: Director movies know Windows and the Mac; one that
+            // asks its Flash for Windows XP (Zoo Tycoon's card game) has to get it.
+            manufacturer: Manufacturer::Windows,
+            os: OperatingSystem::WindowsXp,
             cpu_architecture: CpuArchitecture::X86,
             idc_level: "5.1".into(),
         }

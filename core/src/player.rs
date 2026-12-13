@@ -2578,7 +2578,7 @@ impl Player {
                 );
 
                 let path_string = crate::string::AvmString::new_utf8(activation.gc(), path);
-                let avm_value = value.into_avm1(&mut activation);
+                let avm_value = value.into_avm1_plain(&mut activation);
                 activation.set_variable(path_string, avm_value).is_ok()
             } else {
                 false
@@ -2616,7 +2616,7 @@ impl Player {
                             }
                         }
                     }
-                    resolved_items.push(ExternalValue::Object(map).into_avm1(activation));
+                    resolved_items.push(ExternalValue::Object(map).into_avm1_plain(activation));
                 }
                 ExternalValue::String(s) => {
                     if let Some(rest) = s.strip_prefix("__ruffle_path:") {
@@ -2630,14 +2630,14 @@ impl Player {
                             Err(_) => resolved_items.push(crate::avm1::Value::Undefined),
                         }
                     } else {
-                        resolved_items.push(ExternalValue::String(s).into_avm1(activation));
+                        resolved_items.push(ExternalValue::String(s).into_avm1_plain(activation));
                     }
                 }
                 ExternalValue::List(nested) => {
                     resolved_items.push(Self::resolve_external_list_to_avm1(activation, nested));
                 }
                 other => {
-                    resolved_items.push(other.into_avm1(activation));
+                    resolved_items.push(other.into_avm1_plain(activation));
                 }
             }
         }
@@ -2698,7 +2698,7 @@ impl Player {
                                                 }
                                             }
                                         }
-                                        avm_args.push(crate::external::Value::Object(map).into_avm1(&mut activation));
+                                        avm_args.push(crate::external::Value::Object(map).into_avm1_plain(&mut activation));
                                     }
                                     crate::external::Value::String(s) => {
                                         if let Some(rest) = s.strip_prefix("__ruffle_path:") {
@@ -2732,7 +2732,7 @@ impl Player {
                                         avm_args.push(resolved);
                                     }
                                     other => {
-                                        avm_args.push(other.into_avm1(&mut activation));
+                                        avm_args.push(other.into_avm1_plain(&mut activation));
                                     }
                                 }
                             }
@@ -2799,7 +2799,7 @@ impl Player {
                                                 }
                                             }
                                         }
-                                        avm_args.push(crate::external::Value::Object(map).into_avm1(&mut activation));
+                                        avm_args.push(crate::external::Value::Object(map).into_avm1_plain(&mut activation));
                                     }
                                     crate::external::Value::String(s) => {
                                         if let Some(rest) = s.strip_prefix("__ruffle_path:") {
@@ -2832,7 +2832,7 @@ impl Player {
                                         avm_args.push(resolved);
                                     }
                                     other => {
-                                        avm_args.push(other.into_avm1(&mut activation));
+                                        avm_args.push(other.into_avm1_plain(&mut activation));
                                     }
                                 }
                             }
