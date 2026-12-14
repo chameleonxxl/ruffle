@@ -15,7 +15,7 @@ mod automation_action_generator;
 mod automation_configuration;
 mod automation_stage_capture;
 pub(crate) mod bevel_filter;
-mod bitmap_data;
+pub(crate) mod bitmap_data;
 mod bitmap_filter;
 pub(crate) mod blur_filter;
 pub(crate) mod boolean;

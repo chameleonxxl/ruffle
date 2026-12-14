@@ -2646,9 +2646,227 @@ impl Player {
             .into()
     }
 
+    /// dirplayer: `sprite.newObject(class, args...)` -- constructs the class and
+    /// keeps the object at `_root.<name>`, where the host's later calls find it.
+    fn dirplayer_new_object(&mut self, name: &str, mut args: Vec<ExternalValue>) -> ExternalValue {
+        if args.is_empty() {
+            return ExternalValue::Bool(false);
+        }
+        let ExternalValue::String(class_name) = args.remove(0) else {
+            return ExternalValue::Bool(false);
+        };
+        self.mutate_with_update_context(|context| {
+            let Some(base_clip) = context.stage.root_clip() else {
+                return ExternalValue::Bool(false);
+            };
+            let mut activation = Activation::from_nothing(
+                context,
+                ActivationIdentifier::root("[NewObject]"),
+                base_clip,
+            );
+            let Some(class) = Self::dirplayer_class(&mut activation, &class_name) else {
+                return ExternalValue::Bool(false);
+            };
+            let args: Vec<Value> = args
+                .into_iter()
+                .map(|arg| Self::dirplayer_arg_to_avm1(&mut activation, arg))
+                .collect();
+            // (Math is an object itself, and SharedObject's `getLocal` belongs
+            // to the class: the host gets these two as they are)
+            let object = if class_name.eq_ignore_ascii_case("SharedObject") {
+                class.into()
+            } else {
+                match class.construct(&mut activation, &args) {
+                    Ok(object @ Value::Object(_)) => object,
+                    _ => class.into(),
+                }
+            };
+            let root = base_clip.object1_or_bare(activation.gc());
+            let name = crate::string::AvmString::new_utf8(activation.gc(), name);
+            ExternalValue::Bool(root.set(name, object, &mut activation).is_ok())
+        })
+    }
+
+    /// dirplayer: a class by name, from _global on, package by package; a
+    /// movie may name it as a symbol, `newObject(#array)`, in any case.
+    fn dirplayer_class<'gc>(
+        activation: &mut Activation<'_, 'gc>,
+        class_name: &str,
+    ) -> Option<crate::avm1::Object<'gc>> {
+        let mut holder = activation.global_object();
+        for part in class_name.split('.') {
+            let mut first_upper = part.to_string();
+            if let Some(first) = first_upper.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            holder = [part.to_string(), first_upper, part.to_ascii_uppercase()]
+                .into_iter()
+                .find_map(|name| {
+                    let name = crate::string::AvmString::new_utf8(activation.gc(), name);
+                    match holder.get(name, activation) {
+                        Ok(Value::Object(found)) => Some(found),
+                        _ => None,
+                    }
+                })?;
+        }
+        Some(holder)
+    }
+
+    /// dirplayer: a `BitmapData` from an image of the host, kept at
+    /// `_root.<name>`: width, height and eight hex digits (RRGGBBAA) a pixel.
+    fn dirplayer_new_bitmap(&mut self, name: &str, args: Vec<ExternalValue>) -> ExternalValue {
+        use crate::bitmap::bitmap_data::{BitmapData, Color};
+        let [
+            ExternalValue::Number(width),
+            ExternalValue::Number(height),
+            ExternalValue::String(digits),
+        ] = &args[..]
+        else {
+            return ExternalValue::Bool(false);
+        };
+        let (width, height) = (*width as u32, *height as u32);
+        let pixels: Vec<Color> = digits
+            .as_bytes()
+            .chunks_exact(8)
+            .map(|digits| {
+                let value = std::str::from_utf8(digits)
+                    .ok()
+                    .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+                    .unwrap_or(0);
+                let [r, g, b, a] = value.to_be_bytes();
+                Color::rgba(r, g, b, a).to_premultiplied_alpha(true)
+            })
+            .collect();
+        if pixels.is_empty() || pixels.len() != (width as usize) * (height as usize) {
+            return ExternalValue::Bool(false);
+        }
+        self.mutate_with_update_context(|context| {
+            let Some(base_clip) = context.stage.root_clip() else {
+                return ExternalValue::Bool(false);
+            };
+            let mut activation = Activation::from_nothing(
+                context,
+                ActivationIdentifier::root("[NewBitmap]"),
+                base_clip,
+            );
+            let Some(class) = Self::dirplayer_class(&mut activation, "flash.display.BitmapData")
+            else {
+                return ExternalValue::Bool(false);
+            };
+            let bitmap = BitmapData::new_with_pixels(activation.gc(), width, height, true, pixels);
+            let object =
+                crate::avm1::globals::bitmap_data::dirplayer_bitmap(class, bitmap, &mut activation);
+            let root = base_clip.object1_or_bare(activation.gc());
+            let name = crate::string::AvmString::new_utf8(activation.gc(), name);
+            ExternalValue::Bool(root.set(name, object.into(), &mut activation).is_ok())
+        })
+    }
+
+    /// dirplayer: sets a property to a value of the host with its type (a
+    /// number stays one, an object of the movie is that object).
+    fn dirplayer_set_property(&mut self, path: &str, args: Vec<ExternalValue>) -> ExternalValue {
+        let Some(value) = args.into_iter().next() else {
+            return ExternalValue::Bool(false);
+        };
+        self.mutate_with_update_context(|context| {
+            let Some(base_clip) = context.stage.root_clip() else {
+                return ExternalValue::Bool(false);
+            };
+            let mut activation = Activation::from_nothing(
+                context,
+                ActivationIdentifier::root("[SetProperty]"),
+                base_clip,
+            );
+            let value = Self::dirplayer_arg_to_avm1(&mut activation, value);
+            let path = crate::string::AvmString::new_utf8(activation.gc(), path);
+            ExternalValue::Bool(activation.set_variable(path, value).is_ok())
+        })
+    }
+
+    /// An argument from the host: `__ruffle_path` names an object of the movie.
+    fn dirplayer_arg_to_avm1<'gc>(
+        activation: &mut Activation<'_, 'gc>,
+        arg: ExternalValue,
+    ) -> Value<'gc> {
+        let path = match &arg {
+            ExternalValue::Object(map) if map.len() == 1 => match map.get("__ruffle_path") {
+                Some(ExternalValue::String(path)) => Some(path.clone()),
+                _ => None,
+            },
+            ExternalValue::String(s) => s.strip_prefix("__ruffle_path:").map(str::to_string),
+            _ => None,
+        };
+        match path {
+            Some(path) => Self::dirplayer_resolve(activation, &path),
+            None => arg.into_avm1_plain(activation),
+        }
+    }
+
+    /// The value at a path as the host writes it (`_level0.` or `_root.`).
+    fn dirplayer_resolve<'gc>(activation: &mut Activation<'_, 'gc>, path: &str) -> Value<'gc> {
+        let path = match path.strip_prefix("_level0.") {
+            Some(rest) => format!("_root.{rest}"),
+            None => path.to_string(),
+        };
+        let path = crate::string::AvmString::new_utf8(activation.gc(), path);
+        activation
+            .get_variable(path)
+            .map_or(Value::Undefined, Into::into)
+    }
+
+    /// dirplayer: the pixels of a `BitmapData` of the movie, as
+    /// `width,height,` and eight hex digits (RRGGBBAA, not premultiplied) each.
+    fn dirplayer_bitmap_pixels(&mut self, path: &str) -> ExternalValue {
+        use std::fmt::Write;
+        self.mutate_with_update_context(|context| {
+            let Some(base_clip) = context.stage.root_clip() else {
+                return ExternalValue::Null;
+            };
+            let mut activation = Activation::from_nothing(
+                context,
+                ActivationIdentifier::root("[BitmapPixels]"),
+                base_clip,
+            );
+            let Value::Object(object) = Self::dirplayer_resolve(&mut activation, path) else {
+                return ExternalValue::Null;
+            };
+            let crate::avm1::NativeObject::BitmapData(bitmap) = object.native() else {
+                return ExternalValue::Null;
+            };
+            if bitmap.disposed() {
+                return ExternalValue::Null;
+            }
+            let (width, height) = (bitmap.width(), bitmap.height());
+            let data = bitmap.sync(activation.context.renderer);
+            let data = data.borrow();
+            let mut text = String::with_capacity(16 + (width * height) as usize * 8);
+            let _ = write!(text, "{width},{height},");
+            for color in data.raw_pixels() {
+                let c = color.to_un_multiplied_alpha();
+                let _ = write!(text, "{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), c.alpha());
+            }
+            ExternalValue::String(text)
+        })
+    }
+
     /// dirplayer CallFunction method
     pub fn call_function(&mut self, path: &str, args: Vec<ExternalValue>) -> ExternalValue {
         tracing::trace!("AVM1 CallFunction: {} with {} args", path, args.len());
+
+        // (the host's own requests come the same way as calls, so that they
+        // cross the extension's bridge as well)
+        if let Some(name) = path.strip_prefix("__dirplayer_new.") {
+            return self.dirplayer_new_object(name, args);
+        }
+        if let Some(name) = path.strip_prefix("__dirplayer_bitmap.") {
+            return self.dirplayer_new_bitmap(name, args);
+        }
+        if let Some(property) = path.strip_prefix("__dirplayer_set.") {
+            return self.dirplayer_set_property(property, args);
+        }
+        if let Some(object) = path.strip_suffix(".__dirplayer_pixels") {
+            return self.dirplayer_bitmap_pixels(object);
+        }
 
         self.mutate_with_update_context(|context| {
             if let Some(base_clip) = context.stage.root_clip() {

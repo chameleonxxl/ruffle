@@ -155,6 +155,15 @@ struct BitmapData {
 
 impl BitmapHandleImpl for BitmapData {}
 
+/// dirplayer: what `render_offscreen` drew, read back when someone looks.
+#[derive(Debug)]
+struct CanvasSyncHandle {
+    handle: BitmapHandle,
+    bounds: PixelRegion,
+}
+
+impl SyncHandle for CanvasSyncHandle {}
+
 fn as_bitmap_data(handle: &BitmapHandle) -> &BitmapData {
     <dyn Any>::downcast_ref(&*handle.0).expect("Bitmap handle must be a Canvas BitmapData")
 }
@@ -506,14 +515,29 @@ impl RenderBackend for WebCanvasRenderBackend {
         ShapeHandle(Arc::new(ShapeData(data)))
     }
 
+    /// dirplayer: `BitmapData.draw` -- the commands go to the bitmap's own canvas.
     fn render_offscreen(
         &mut self,
-        _handle: BitmapHandle,
-        _commands: CommandList,
+        handle: BitmapHandle,
+        commands: CommandList,
         _quality: StageQuality,
-        _bounds: PixelRegion,
+        bounds: PixelRegion,
     ) -> Option<Box<dyn SyncHandle>> {
-        None
+        let context = as_bitmap_data(&handle).context.clone();
+        let stage_context = std::mem::replace(&mut self.context, context);
+        let stage_mask = std::mem::replace(&mut self.mask_state, MaskState::DrawContent);
+        let stage_blends = std::mem::replace(
+            &mut self.blend_modes,
+            vec![RenderBlendMode::Builtin(BlendMode::Normal)],
+        );
+        self.context.save();
+        self.context.reset_transform().warn_on_error();
+        commands.execute(self);
+        self.context.restore();
+        self.blend_modes = stage_blends;
+        self.mask_state = stage_mask;
+        self.context = stage_context;
+        Some(Box::new(CanvasSyncHandle { handle, bounds }))
     }
 
     fn submit_frame(
@@ -580,10 +604,32 @@ impl RenderBackend for WebCanvasRenderBackend {
 
     fn resolve_sync_handle(
         &mut self,
-        _handle: Box<dyn SyncHandle>,
-        _with_rgba: RgbaBufRead,
+        handle: Box<dyn SyncHandle>,
+        with_rgba: RgbaBufRead,
     ) -> Result<(), Error> {
-        Err(Error::Unimplemented("Sync handle resolution".into()))
+        let handle: Box<dyn Any> = handle;
+        let Ok(drawn) = handle.downcast::<CanvasSyncHandle>() else {
+            return Err(Error::Unimplemented("Sync handle resolution".into()));
+        };
+        let (x, y) = (drawn.bounds.x_min, drawn.bounds.y_min);
+        let (width, height) = (drawn.bounds.width(), drawn.bounds.height());
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        let image = as_bitmap_data(&drawn.handle)
+            .context
+            .get_image_data(x.into(), y.into(), width.into(), height.into())
+            .map_err(Error::JavascriptError)?;
+        // (a canvas gives straight alpha, a BitmapData holds it premultiplied)
+        let mut pixels = image.data().0;
+        for p in pixels.chunks_exact_mut(4) {
+            let a = u16::from(p[3]);
+            for c in &mut p[..3] {
+                *c = ((u16::from(*c) * a + 127) / 255) as u8;
+            }
+        }
+        with_rgba(&pixels, width * 4);
+        Ok(())
     }
 
     fn create_empty_texture(

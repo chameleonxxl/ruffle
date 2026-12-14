@@ -12,7 +12,7 @@ use crate::bitmap::bitmap_data::{BitmapDataDrawError, IBitmapDrawable};
 use crate::bitmap::bitmap_data::{ChannelOptions, ThresholdOperation};
 use crate::bitmap::{is_size_valid, operations};
 use crate::character::Character;
-use crate::display_object::DisplayObject;
+use crate::display_object::{DisplayObject, TDisplayObject};
 use crate::swf::BlendMode;
 use crate::{avm_error, avm1_stub};
 use ruffle_macros::istr;
@@ -65,6 +65,16 @@ pub fn create_class<'gc>(
     context.define_properties_on(class.proto, PROTO_DECLS(context));
     context.define_properties_on(class.constr, OBJECT_DECLS(context));
     class
+}
+
+/// dirplayer: a `BitmapData` object (of `class`) around the host's pixels.
+pub fn dirplayer_bitmap<'gc>(
+    class: Object<'gc>,
+    bitmap_data: BitmapData<'gc>,
+    activation: &mut Activation<'_, 'gc>,
+) -> Object<'gc> {
+    let proto = class.get_local_stored(istr!("prototype"), activation);
+    new_bitmap_data(proto, bitmap_data, activation)
 }
 
 fn new_bitmap_data<'gc>(
@@ -538,7 +548,24 @@ fn draw<'gc>(
         .unwrap_or(&false.into())
         .as_bool(activation.swf_version());
 
-    let source = match get_bitmap_data(args.get_object(activation, 0)?) {
+    // dirplayer: Director movies name the clip to draw by its path
+    // (`bmp.draw("_level0.mc", matrix)`).
+    let source = match args.first() {
+        Some(Value::String(path)) => {
+            let start = activation.target_clip_or_root();
+            match activation.resolve_target_path(
+                start.avm1_root(),
+                start.object1_or_bare(activation.gc()),
+                path,
+                true,
+            )? {
+                Some(clip) => clip,
+                None => return Ok((-2).into()),
+            }
+        }
+        _ => args.get_object(activation, 0)?,
+    };
+    let source = match get_bitmap_data(source) {
         BitmapDataResult::Valid(s) => IBitmapDrawable::BitmapData(s),
         BitmapDataResult::Disposed => return Ok((-3).into()),
         BitmapDataResult::NotBitmapData(source) => {
