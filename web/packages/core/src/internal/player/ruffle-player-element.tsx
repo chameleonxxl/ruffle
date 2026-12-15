@@ -101,6 +101,14 @@ export class RufflePlayerElement extends HTMLElement implements PlayerElement {
     }
 
     /**
+     * dirplayer fork: forward `dirplayer_dispatchKey` to the inner player
+     * (keys for the Flash sprite that was clicked last).
+     */
+    dirplayer_dispatchKey(event: KeyboardEvent, down: boolean): boolean {
+        return this.#inner.dirplayer_dispatchKey(event, down);
+    }
+
+    /**
      * dirplayer fork: forward `dirplayer_hitTest` to the inner player so
      * flashPlayerManager.ts can classify what's under a point — driving
      * Director's `sprite.hitTest()` and `sprite.mouseOverButton`. Returns

@@ -403,6 +403,36 @@ impl RuffleHandle {
             .unwrap_or(false)
     }
 
+    /// dirplayer fork: a key the host page got, for this (offscreen) player.
+    ///
+    /// The canvas never has the browser's focus, so the window key handlers
+    /// above ignore every key. The host passes the keys of the Flash sprite
+    /// that was clicked last; they go the same way as a focused player's:
+    /// key down, then a text control (Backspace, arrows, ...) or the typed
+    /// character, so an input text field takes them.
+    #[wasm_bindgen(js_name = "dirplayerDispatchKey")]
+    pub fn dirplayer_dispatch_key(&self, js_event: KeyboardEvent, down: bool) -> bool {
+        self.with_core_mut(|core| {
+            let key = web_input_to_ruffle_key_descriptor(&js_event);
+            if !down {
+                return core.handle_event(PlayerEvent::KeyUp { key });
+            }
+            let is_ctrl_cmd = js_event.ctrl_key() || js_event.meta_key();
+            let handled = core.handle_event(PlayerEvent::KeyDown { key });
+            if let Some(code) =
+                web_to_ruffle_text_control(&js_event.key(), is_ctrl_cmd, js_event.shift_key())
+            {
+                if code != TextControlCode::Paste {
+                    core.handle_event(PlayerEvent::TextControl { code });
+                }
+            } else if let Some(codepoint) = key.logical_key.character() {
+                core.handle_event(PlayerEvent::TextInput { codepoint });
+            }
+            handled
+        })
+        .unwrap_or(false)
+    }
+
     /// dirplayer fork: classify what's under a sprite-local point, mirroring
     /// Director's Flash `sprite.hitTest(point)` return values. Drives both
     /// `sprite.hitTest()` (the full classification) and `sprite.mouseOverButton`

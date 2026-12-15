@@ -425,6 +425,19 @@ export class InnerPlayer {
     }
 
     /**
+     * dirplayer fork: a key for this offscreen player, which never has the
+     * browser's focus. `event` is a KeyboardEvent the host made from the key
+     * it got; `down` false for a key release. Returns false while no Ruffle
+     * instance is bound.
+     */
+    public dirplayer_dispatchKey(event: KeyboardEvent, down: boolean): boolean {
+        if (!this.instance) return false;
+        return (this.instance as unknown as {
+            dirplayerDispatchKey: (e: KeyboardEvent, d: boolean) => boolean;
+        }).dirplayerDispatchKey(event, down);
+    }
+
+    /**
      * dirplayer fork: classify what's under a sprite-local canvas point,
      * mirroring Director's Flash `sprite.hitTest(point)`. dirplayer-rs uses
      * this for both `sprite.hitTest()` and `sprite.mouseOverButton`. The WASM
