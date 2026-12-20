@@ -100,15 +100,26 @@ enum CanvasDrawCommand {
     Fill {
         path: Path2d,
         fill_style: CanvasFillStyle,
-        /// dirplayer: the fill's outline when it has straight horizontal or
-        /// vertical edges, drawn snapped to the device pixel grid (see
-        /// `snapped_path`)
-        snap: Option<Vec<DrawCommand>>,
+        /// dirplayer: the fill's outline when its shape has straight
+        /// horizontal or vertical edges, drawn snapped to the device pixel grid
+        /// with the shape's other fills (see `snapped_path`)
+        snap: Option<(Vec<DrawCommand>, std::rc::Rc<ShapeEdges>)>,
         /// the snapped path for the last matrix it was drawn with (scale and
         /// translation), so a still or moving shape is not snapped anew each
         /// frame
         snap_cache: std::cell::RefCell<Option<((u32, u32, i32, i32), Option<Path2d>)>>,
     },
+}
+
+type SnapMap = std::collections::HashMap<Twips, f64>;
+
+/// dirplayer: the outlines of all the fills of a shape, and where its long
+/// straight edges go on the device pixel grid (by x and by y) for the last
+/// matrix it was drawn with.
+#[derive(Debug)]
+struct ShapeEdges {
+    outlines: Vec<DrawCommand>,
+    snapped: std::cell::RefCell<Option<((u32, u32, i32, i32), std::rc::Rc<(SnapMap, SnapMap)>)>>,
 }
 
 /// Fill style for a canvas path.
@@ -693,7 +704,7 @@ impl CommandHandler for WebCanvasRenderBackend {
                 for command in shape.0.iter() {
                     match command {
                         CanvasDrawCommand::Fill { path, fill_style, snap, snap_cache } => {
-                            let snapped = snapped_cached(snap.as_deref(), snap_cache, &transform.matrix);
+                            let snapped = snapped_cached(snap.as_ref(), snap_cache, &transform.matrix);
                             let path = snapped.as_ref().unwrap_or(path);
                             if transform_dirty {
                                 let _ = self.context.set_transform(
@@ -852,7 +863,7 @@ impl CommandHandler for WebCanvasRenderBackend {
                     if let CanvasDrawCommand::Fill { path, snap, snap_cache, .. } = command {
                         // (a mask's long straight edges snapped as a fill's are:
                         // Gutterball's header is masked along one)
-                        let snapped = snapped_cached(snap.as_deref(), snap_cache, &transform.matrix);
+                        let snapped = snapped_cached(snap.as_ref(), snap_cache, &transform.matrix);
                         mask_path.add_path_with_transformation(
                             snapped.as_ref().unwrap_or(path),
                             transform.matrix.to_dom_matrix().unchecked_ref(),
@@ -1005,14 +1016,17 @@ fn draw_commands_to_path2d(commands: &[DrawCommand], is_closed: bool) -> Path2d 
 /// it fully. Curves, slanted edges and small shapes (a glyph) stay exact.
 /// Snapped outwards, a fill grows by under a pixel at most; only edges at
 /// least 40 pixels long, straight or leaning by a pixel or 2 % of their
-/// length at most, are moved.
+/// length at most, are moved -- and with such an edge every point of the
+/// shape's fills at its x (or y): the long edge of a tile and the short pieces
+/// of the thin lines beside it go to the same pixel (Speed Racer's red grid,
+/// where each fill snapped on its own left white gaps).
 /// `snapped_path` for this matrix, kept until the matrix changes.
 fn snapped_cached(
-    outline: Option<&[DrawCommand]>,
+    outline: Option<&(Vec<DrawCommand>, std::rc::Rc<ShapeEdges>)>,
     cache: &std::cell::RefCell<Option<((u32, u32, i32, i32), Option<Path2d>)>>,
     m: &Matrix,
 ) -> Option<Path2d> {
-    let outline = outline?;
+    let (outline, shape) = outline?;
     if m.b != 0.0 || m.c != 0.0 {
         return None;
     }
@@ -1022,12 +1036,18 @@ fn snapped_cached(
             return p.clone();
         }
     }
-    let p = snapped_path(outline, m);
+    let known = shape.snapped.borrow().as_ref().and_then(|(k, s)| (*k == key).then(|| s.clone()));
+    let snap = known.unwrap_or_else(|| {
+        let s = std::rc::Rc::new(snapped_edges(&shape.outlines, m));
+        *shape.snapped.borrow_mut() = Some((key, s.clone()));
+        s
+    });
+    let p = snapped_path(outline, &snap, m);
     *cache.borrow_mut() = Some((key, p.clone()));
     p
 }
 
-fn snapped_path(outline: &[DrawCommand], m: &Matrix) -> Option<Path2d> {
+fn snapped_edges(outline: &[DrawCommand], m: &Matrix) -> (SnapMap, SnapMap) {
     const MIN_SIZE: f64 = 40.0;
     // (how far a long edge may lean and still count as straight: a pixel, or
     // 2 % of its length -- Gutterball's header meets the panel along edges
@@ -1035,7 +1055,7 @@ fn snapped_path(outline: &[DrawCommand], m: &Matrix) -> Option<Path2d> {
     const SLANT: f64 = 1.0;
     const LEAN: f64 = 0.02;
     if m.b != 0.0 || m.c != 0.0 || m.a == 0.0 || m.d == 0.0 {
-        return None;
+        return Default::default();
     }
     let (sx, sy) = (f64::from(m.a), f64::from(m.d));
     let (tx, ty) = (m.tx.to_pixels(), m.ty.to_pixels());
@@ -1055,7 +1075,7 @@ fn snapped_path(outline: &[DrawCommand], m: &Matrix) -> Option<Path2d> {
         max_y = max_y.max(y);
     }
     if (max_x - min_x).max(max_y - min_y) < MIN_SIZE {
-        return None;
+        return Default::default();
     }
     // Outwards, so the fill grows by a fraction of a pixel at most and two
     // fills a hair apart (Gutterball's frame) still meet: an edge left of
@@ -1151,6 +1171,12 @@ fn snapped_path(outline: &[DrawCommand], m: &Matrix) -> Option<Path2d> {
     };
     let snap_x = edges(&|p| (p.x, dev(p).0), &|p| dev(p).1, mid_x);
     let snap_y = edges(&|p| (p.y, dev(p).1), &|p| dev(p).0, mid_y);
+    (snap_x, snap_y)
+}
+
+fn snapped_path(outline: &[DrawCommand], (snap_x, snap_y): &(SnapMap, SnapMap), m: &Matrix) -> Option<Path2d> {
+    let (sx, sy) = (f64::from(m.a), f64::from(m.d));
+    let (tx, ty) = (m.tx.to_pixels(), m.ty.to_pixels());
     if snap_x.is_empty() && snap_y.is_empty() {
         return None;
     }
@@ -1208,6 +1234,31 @@ fn swf_shape_to_canvas_commands(
     bounds_viewbox_matrix.set_a(1.0 / 20.0);
     bounds_viewbox_matrix.set_d(1.0 / 20.0);
 
+    // dirplayer: the outlines of the shape's fills, when one has a straight
+    // horizontal or vertical edge
+    let mut outlines: Vec<DrawCommand> = Vec::new();
+    let mut straight = false;
+    for path in &shape.paths {
+        if let DrawPath::Fill { commands, style, .. } = path {
+            if matches!(style, FillStyle::Bitmap { .. }) {
+                continue;
+            }
+            let mut prev: Option<swf::Point<Twips>> = None;
+            for c in commands.iter() {
+                // (straight or nearly: within a pixel)
+                if let (DrawCommand::LineTo(p), Some(q)) = (c, prev) {
+                    let (dx, dy) = ((p.x - q.x).get().abs(), (p.y - q.y).get().abs());
+                    straight |= dx <= 20.max(dy / 50) || dy <= 20.max(dx / 50);
+                }
+                prev = Some(c.end_point());
+            }
+            outlines.extend(commands.iter().cloned());
+        }
+    }
+    let shape_edges = straight.then(|| {
+        std::rc::Rc::new(ShapeEdges { outlines, snapped: std::cell::RefCell::new(None) })
+    });
+
     for path in &shape.paths {
         match path {
             DrawPath::Fill {
@@ -1261,25 +1312,12 @@ fn swf_shape_to_canvas_commands(
                     }
                 };
 
-                // (an outline with a straight horizontal or vertical edge)
                 // (not a bitmap fill: its pieces would shift against each other --
                 // Rifleman's logo)
-                let snap = (!matches!(fill_style, CanvasFillStyle::Bitmap(_)))
-                    .then(|| {
-                        let mut prev: Option<swf::Point<Twips>> = None;
-                        let mut straight = false;
-                        for c in commands.iter() {
-                            // (straight or nearly: within a pixel)
-                            if let (DrawCommand::LineTo(p), Some(q)) = (c, prev) {
-                                let (dx, dy) = ((p.x - q.x).get().abs(), (p.y - q.y).get().abs());
-                                straight |= dx <= 20.max(dy / 50) || dy <= 20.max(dx / 50);
-                            }
-                            prev = Some(c.end_point());
-                        }
-                        straight
-                    })
-                    .filter(|s| *s)
-                    .map(|_| commands.clone());
+                let snap = shape_edges
+                    .as_ref()
+                    .filter(|_| !matches!(fill_style, CanvasFillStyle::Bitmap(_)))
+                    .map(|edges| (commands.clone(), edges.clone()));
                 canvas_data.push(CanvasDrawCommand::Fill {
                     path: canvas_path,
                     fill_style,
