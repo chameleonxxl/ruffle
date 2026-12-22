@@ -593,7 +593,12 @@ impl<'gc> NetStream<'gc> {
     /// available in the buffer.
     pub fn play(self, context: &mut UpdateContext<'gc>, name: Option<AvmString<'gc>>) {
         if let Some(name) = name {
-            let request = if let Ok(stream_url) = Url::parse(context.root_swf.url())
+            // A relative name resolves against the player's base URL first: a SWF loaded from data has the
+            // page's URL as its own, while its files lie where the host's `base` says (the Director movie's
+            // folder). Without a base, `resolve_url` takes only absolute names and the SWF's URL is used.
+            let request = if let Ok(stream_url) = context.navigator.resolve_url(name.to_string().as_str()) {
+                Request::get(stream_url.to_string())
+            } else if let Ok(stream_url) = Url::parse(context.root_swf.url())
                 .and_then(|url| url.join(name.to_string().as_str()))
             {
                 Request::get(stream_url.to_string())
